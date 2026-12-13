@@ -1,43 +1,40 @@
-// Dawn Market Angler — entrypoint for make.fun's
-// "Make the best fishing game".
+// Dawn Market Angler — deterministic dossier generator.
 //
-// The game itself is static files under game/ (open game/index.html in
-// a desktop browser; no network, no build step). This program is what
-// the grader runs: it copies game/ and screenshots/ into the output
-// directory (default /output, or $MAKEFUN_OUTPUT_DIR locally) and
-// writes dossier.json exactly as vendor/makefun-game.ts buildDossier
-// produces it, with the gate's caps.
-//
-// Deterministic: the same repository writes the same bytes on both
-// runs — nothing here reads the clock, the network, or randomness.
-// (The game: stall order tickets, a tide clock, reel-tension fights.)
-import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { buildDossier } from "./vendor/makefun-game.ts";
+// Running `node main.ts` copies game/ and screenshots/ from this repository
+// into the output directory (/output, or $MAKEFUN_OUTPUT_DIR when set) and
+// writes dossier.json there through the vendored make.fun game library.
+// The copy is sorted and byte-for-byte, and buildDossier is a pure function
+// of the copied tree, so two runs over the same repository produce an
+// identical dossier.json — no clocks, no randomness, no network.
 
-const root = dirname(fileURLToPath(import.meta.url));
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildDossier } from './vendor/makefun-game.ts';
 
-for (const part of ["game", "screenshots"]) {
-  if (!existsSync(join(root, part))) {
-    throw new Error(`dawn-market-angler: missing ${part}/ beside main.ts`);
-  }
+const here: string = dirname(fileURLToPath(import.meta.url));
+const out: string = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+// Start from a clean output tree so stale files from an earlier run can
+// never leak into the dossier.
+for (const part of ['game', 'screenshots']) {
+  rmSync(join(out, part), { recursive: true, force: true });
 }
-mkdirSync(outputDir, { recursive: true });
-cpSync(join(root, "game"), join(outputDir, "game"), { recursive: true });
-cpSync(join(root, "screenshots"), join(outputDir, "screenshots"), {
-  recursive: true,
-});
+mkdirSync(out, { recursive: true });
+cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 
-const dossier = buildDossier(outputDir, {
+const dossier: string = buildDossier(out, {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
   game_max_bytes: 50331648,
 });
-writeFileSync(join(outputDir, "dossier.json"), dossier);
+writeFileSync(join(out, 'dossier.json'), dossier);
 
-console.log(
-  `dawn-market-angler: game/ + screenshots/ copied, dossier.json ${dossier.length} bytes`,
-);
+// Print the dossier digest so two runs can be compared at a glance:
+// identical sha256 means the entry reproduced byte-for-byte.
+const digest: string = createHash('sha256').update(dossier).digest('hex');
+console.log(`dawn-market-angler: dossier.json written to ${out} (${dossier.length} bytes)`);
+console.log(`dawn-market-angler: dossier sha256 ${digest}`);
